@@ -4,3 +4,13 @@ __pycache__/
 *.pyc
 .Rproj.user
 .Rhistory
+.RData
+
+# Earlier drafts of the report
+PSTAT174-FP.Rmd
+PSTAT174-FP.pdf
+PSTAT174-FP(2).Rmd
+PSTAT174-FP-2-.*
+
+# Unrelated course materials
+data/*.pdf

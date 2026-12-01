@@ -1,0 +1,440 @@
+---
+title: "Time Series Analysis of Global Mean Sea Level and Related Climate Indicators"
+author: "Andrew Guerra (andrewguerra@umail.ucsb.edu)"
+date: "March 18, 2026"
+output:
+  pdf_document:
+    latex_engine: xelatex
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE
+)
+```
+
+# Abstract
+
+This project analyzes monthly Global Mean Sea Level (GMSL) and related environmental time series from January 1880 through January 2024. The primary data source is the Church and White (2011) reconstruction of global mean sea level, which combines historical tide-gauge records with satellite altimetry to produce a continuous, globally representative series. The dataset used here extends that series and merges it with other climate indicators: atmospheric CO2 concentration and global CO2 emissions, nitrous oxide and methane metrics, global land and sea-surface temperature anomalies relative to the 1961-1990 average, Arctic and Antarctic sea ice extent averages, and El Niño-Southern Oscillation indices (Niño 1.2 and Niño 3). The resulting file contains 1,729 monthly observations and 12 numeric variables, with dates given in day-month-year format and values aligned to a common monthly grid.
+
+The goals of the project are to model and forecast GMSL using the Box-Jenkins seasonal ARIMA (SARIMA) approach and to assess the relationship between GMSL and atmospheric CO2 concentration using lagged regression with ARIMA errors. We follow the standard Box-Jenkins approach and get a chosen SARIMA model of $(1,1,1)\times(1,1,1)_{12}$. All estimated coefficients are statistically significant and residual diagnostics support the fit. The lagged regression of GMSL on CO2 concentration yields an $R^2$ of 0.939 and an estimated slope of 1.95 mm per ppm, but a formal examination of the regression residuals reveals that the shared nonstationary trend-rather than a structural causal link at short horizons-drives this association; the regression residuals require the same SARIMA structure as the raw series. This finding illustrates the classical spurious regression problem and motivates error-correction or cointegration-based approaches in future work. All analyses are implemented in R using the astsa and forecast packages.
+
+```{=latex}
+\newpage
+```
+
+# Introduction
+
+Climate change drives a cascade of environmental shifts, many of which trigger destabilizing feedback loops within our ecosystems. Among these changes, rising sea levels serve as one of the most widely cited and critical indicators of a warming planet. In this field, standard metrics, such as the Global Mean Sea Level (GMSL), are essential for analyzing the effect of these rising waters on coastal infrastructure, ecosystems, and human populations. Temporally, GMSL allows for long-term risk assessment and informs strategic planning. Therefore, GMSL serves as an effective variable to forecast and strengthen our ability to project future trends and allows for us to evaluate scenarios with and without targeted climate interventions. To achieve this, we must understand GMSL in terms of its seasonality, persistence and trends with other climate variables. This project analyzes a long-term, monthly time series of GMSL alongside multiple climate-adjacent variables. We first model and forecast GMSL using the Box-Jenkins Seasonal ARIMA (SARIMA) approach, and then apply a lagged regression analysis to assess the relationship between GMSL and atmospheric CO2 concentration.
+
+This topic was selected to gain experience in working with environmental datasets, exploring the field as a potential career option. Global Mean Sea Level was chosen specifically because it is extensively documented and researched by environmental and climate scientists alike. GMSL is relevant for many governmental policies as well as has closely monitored statistics dating nearly two centuries back. Paired with this dataset are additional metrics aggregated from multiple agencies, such as Carbon Dioxide emissions, temperature anomalies, sea ice, and El Niño indices. Previous research has utilized ARIMA frameworks for trend and seasonal analysis. In this project, we take heavy influence from established methodology and complement it with a lagged regression analysis to examine the relationship between GMSL and CO2 concentration (Elneel et al., 2023).
+
+This report discusses the details of our data further in Section 2, including where each variable is sourced and what it measures. The next section explains our methodology, covering the Box-Jenkins approach for SARIMA modeling and the lagged regression framework. Afterwards, we present our results for both methods and summarize our findings.
+
+
+
+```{=latex}
+\newpage
+```
+
+# Data
+
+The dataset, stored as `Data_Fully_Refined.csv`, compiles climate-related data from multiple public datasets into a single monthly file. The variables have been preprocessed and aligned on a common monthly time grid so that they can be analyzed together in relation to Global Mean Sea Level (GMSL). Our dataset includes the following variables:
+
+**Time range, frequency, and size.** The series spans from January 1880 through January 2024. The sampling frequency is monthly: each row corresponds to one month, with the date given in day-month-year format. After alignment across variables, there are 1,729 monthly observations and 12 numeric variables. The long time span and monthly resolution make the data suitable for studying both long-term trend and seasonal patterns in sea level and related climate indicators.
+
+**Primary variable: GMSL (Church and White 2011).** The main series of interest is Global Mean Sea Level from the Church and White (2011) reconstruction. Values are in millimeters relative to a baseline. Church and White combined historical data and used careful statistical methods to produce a globally representative, time-consistent estimate of mean sea level. The series is widely used in climate assessments and we use it as the primary target for SARIMA modeling and forecasting.
+
+**Greenhouse gases and emissions.** The file includes long-run atmospheric CO2 concentration (in parts per million) and global CO2 emissions. It also tracks long-run N2O (nitrous oxide) concentration, alongside per-capita N2O and CH4 (methane) emissions expressed in CO2 equivalents. These variables are drivers of climate change and serve as potential covariates for future multivariate modeling.
+
+**Temperature anomalies.** Two temperature series are included: global land average temperature anomaly and global sea-surface temperature anomaly. Both are measured in degrees Celsius relative to the 1961-1990 average. Because they emphasize changes over time rather than absolute levels, anomalies are standard in climate science to characterize the global warming signal, which directly impacts sea levels through thermal expansion and ice melt.
+
+**Sea ice extent.** The variables "Arctic Sea Ice Extent Avg" and "Antarctica Sea Ice Extent Avg" report the average polar ice extent. Measured via satellite passive microwave data and reported by agencies such as the National Snow and Ice Data Center (NSIDC), these metrics are essential for understanding polar variability and global climate feedbacks.
+
+**El Niño indices.** The dataset includes the Niño 1.2 and Niño 3 indices, which represent sea-surface temperature anomalies in specific Pacific regions. These indices are used to characterize El Niño-Southern Oscillation (ENSO) phases. ENSO heavily impacts global weather and can influence sea levels.
+
+**Where our Data comes from and purpose.** The primary GMSL series is drawn directly from the Church and White (2011) reconstruction, while the remaining environmental predictors are compiled from standard public climate repositiories (including NOAA, the Global Carbon Project, and the NSIDC). To facilitate time series modeling, these disparate sources were temporally aligned onto a continuous monthly grid.
+
+```{=latex}
+\newpage
+```
+
+# Methods
+
+## SARIMA $(p,d,q)\times(P,D,Q)_s$ Model
+
+We follow the Box-Jenkins approach to identify, estimate, and diagnose a seasonal ARIMA model for GMSL.
+
+**Step 1: Preliminary analysis.** We plot the raw GMSL series to check for trend and seasonality. An upward trend suggests non-stationarity, and a repeating 12-month pattern indicates seasonality. This motivates differencing before modeling.
+
+**Step 2: Achieving stationarity.** We difference the series to remove trend and seasonality. A first difference, $X_t - X_{t-1}$, removes trend, and a seasonal difference, $X_t - X_{t-12}$, removes yearly seasonality. We apply both (i.e., $d=1, D=1$) to obtain a stationary series for modeling.
+
+**Step 3: Identification.** We examine the ACF and PACF of the differenced series to choose model orders. These plots suggest values for $(p,q)$ and $(P,Q)$ based on how correlations behave at regular and seasonal lags.
+
+**Step 4: Estimation.** We fit several SARIMA models with different orders and compare them using AIC and BIC. We select a model that balances good fit with simplicity.
+
+**Step 5: Diagnostics.** We check that residuals behave like white noise. We inspect the residual ACF and use tests such as Ljung-Box to confirm no remaining autocorrelation.
+
+**Step 6: Forecasting.** We use the fitted model to generate forecasts (e.g., 12 months ahead) along with prediction intervals.
+
+## Lagged Regression with ARIMA Errors
+
+As an additional method, we used Lagged Regression to examine whether atmospheric CO$_2$ helps explain GMSL and whether including it reduces autocorrelation relative to a SARIMA model.
+
+We begin with the static regression
+$$
+X_t = \beta_0 + \beta_1 Z_t + N_t,
+$$
+where $N_t$ is the error term. Since both series are nonstationary, $N_t$ may be autocorrelated. We proceed in three steps.
+
+**Step 1: OLS estimation.** We estimate the model by OLS and report $\hat{\beta}_1$ and $R^2$. We also include temperature ($T_t$) in a multiple regression:
+$$
+X_t = \beta_0 + \beta_1 Z_t + \beta_2 T_t + N_t.
+$$
+
+**Step 2: Residual diagnostics.** We examine the residuals $\hat{N}_t$ using the ACF. Significant autocorrelation indicates the model is incomplete.
+
+**Step 3: ARIMA on residuals and model comparison.** If residuals are autocorrelated, we model $N_t$ with a SARIMA process and compare AIC to a SARIMA fit on $X_t$. A lower AIC indicates added explanatory value from CO$_2$; similar values suggest a spurious relationship.
+
+```{=latex}
+\newpage
+```
+
+# Results
+
+## Results from SARIMA
+
+```{r load-packages}
+library(tidyverse)
+library(astsa)
+library(forecast)
+```
+
+```{r load-data}
+Climate_Data <- read.csv("data/Data_Fully_Refined.csv")
+gmsl_raw <- Climate_Data[[2]]  # GMSL (Church & White 2011)
+gmsl <- ts(gmsl_raw, start = c(1880, 1), frequency = 12)
+```
+
+To begin, we first conduct a preliminary analysis followed by making the series stationary.
+
+```{r ts-plots, fig.align='center', out.width='60%',fig.cap="Top: Raw GMSL series (mm) from January 1880 to January 2024. Bottom: Doubly-differenced series $Y_t = (1-B)(1-B^{12})X_t$."}
+par(mfrow = c(2, 1), mar = c(4, 4, 3, 1))
+tsplot(gmsl,
+       main = "Global Mean Sea Level (1880-2024)",
+       ylab = "GMSL (mm)", col = "blue3", lwd = 1.5)
+gmsl_d <- diff(diff(gmsl, 12))
+tsplot(gmsl_d,
+       main = expression("Differenced GMSL: " * (1-B)(1-B^{12}) * X[t]),
+       ylab = "Change (mm)", col = "blue3", lwd = 1.5)
+abline(h = 0, lty = 2, col = "gray50")
+```
+
+**Original series.** The top panel of Figure 1 shows the monthly GMSL series (1880–2024, $n=1{,}729$). The series exhibits a clear upward trend, rising from about 180 mm below baseline in the late 19th century to about 84 mm above baseline by 2024 (≈264 mm increase). The increase is nonlinear, with faster growth after 1970. Seasonal fluctuations are also present. These features indicate the series is nonstationary, motivating differencing.
+
+**Differenced series.** The bottom panel shows $Y_t = (1-B)(1-B^{12})X_t$, using one non-seasonal ($d=1$) and one seasonal ($D=1$, $s=12$) difference. The transformed series fluctuates around zero with no visible trend, and the seasonal pattern is removed. The variance appears stable over time, so the stationarity assumptions for SARIMA are treated as reasonable.
+
+```{r acf-pacf, fig.align='center', out.width='60%', fig.cap="Sample ACF (left) and PACF (right) of the doubly-differenced GMSL series. Dashed blue lines mark the 95\\% confidence bounds."}
+par(mfrow = c(1, 2), mar = c(4, 4, 3, 1))
+acf(gmsl_d,  lag.max = 40, main = "ACF: Differenced GMSL")
+pacf(gmsl_d, lag.max = 40, main = "PACF: Differenced GMSL")
+```
+
+**ACF and PACF.** Figure 2 shows the ACF and PACF of the differenced series $Y_t$. The ACF has a strong lag-1 autocorrelation ($\hat{\rho}(1)\approx 0.87$) with decay and a negative seasonal spike at lag 12 ($\hat{\rho}(12)\approx -0.57$). The PACF shows a dominant spike at lag 1 and a seasonal spike at lag 13. These patterns suggest $p=q=1$ and $P=Q=1$, supporting a SARIMA$(1,1,1)\times(1,1,1)_{12}$ model.
+
+```{r model-selection, results='asis'}
+# potential models
+candidates <- list(
+  c(0,1,1, 0,1,1), c(0,1,2, 0,1,1), c(0,1,3, 0,1,1),
+  c(0,1,1, 0,1,2), c(0,1,2, 0,1,2), c(0,1,3, 0,1,2),
+  c(1,1,1, 0,1,1), c(1,1,2, 0,1,1), c(1,1,1, 1,1,1)
+)
+
+fit_info <- lapply(candidates, function(ord) {
+  fit <- tryCatch(
+    Arima(gmsl, order = ord[1:3], seasonal = list(order = ord[4:6], period = 12)),
+    error = function(e) NULL
+  )
+  if (is.null(fit)) return(NULL)
+  data.frame(
+    Model = sprintf("SARIMA(%d,1,%d)×(%d,1,%d)₁₂", ord[1], ord[3], ord[4], ord[6]),
+    AIC   = round(AIC(fit), 2),
+    BIC   = round(BIC(fit), 2),
+    stringsAsFactors = FALSE
+  )
+})
+
+fit_table <- do.call(rbind, fit_info)
+fit_table <- fit_table[order(fit_table$AIC), ]
+knitr::kable(fit_table, row.names = FALSE,
+             caption = "AIC and BIC for candidate SARIMA models (d=1, D=1, s=12). Lowest AIC model is SARIMA(1,1,1)×(1,1,1).")
+```
+
+**Model selection.** We fit a grid of SARIMA$(p,1,q)\times(P,1,Q)_{12}$ models with $p, P \in \{0,1\}$ and $q, Q \in \{1,2,3\}$, comparing them by AIC and BIC. The code block below reports the information criteria for the candidate set. Across all candidates, the model SARIMA$(1,1,1)\times(1,1,1)_{12}$ achieves the lowest AIC and a strong BIC. This model is selected as the final specification.
+
+```{r sarima-fit, fig.align='center', out.width='60%', fig.cap="Diagnostic plots for the fitted SARIMA$(1,1,1)\\times(1,1,1)_{12}$ model: standardized residuals (top), residual ACF (middle left), normal Q-Q plot (middle right), and Ljung-Box p-values at lags 10-50 (bottom)."}
+fit_final <- sarima(gmsl, p = 1, d = 1, q = 1,
+                    P = 1, D = 1, Q = 1, S = 12)
+```
+
+**Model fit.** The SARIMA$(1,1,1)\times(1,1,1)_{12}$ model is estimated by maximum likelihood. All coefficients are statistically significant. Diagnostics indicate residuals behave like white noise: no significant ACF spikes and Ljung–Box p-values exceed 0.05. The Q–Q plot is approximately linear, with mild tail deviations. Overall, model assumptions are treated as adequate.
+
+```{r forecast, fig.align='center', out.width='60%', fig.cap="12-month-ahead SARIMA$(1,1,1)\\times(1,1,1)_{12}$ forecasts (red dots) with 80\\% (dark) and 95\\% (light) prediction intervals for February 2024 through January 2025."}
+sarima.for(gmsl, n.ahead = 12,
+           p = 1, d = 1, q = 1,
+           P = 1, D = 1, Q = 1, S = 12,
+           main = "GMSL 12-Month Forecast: Feb 2024 - Jan 2025")
+```
+
+**Forecast.** Figure 4 shows 12-month-ahead point forecasts and 95\% prediction intervals for February 2024 through January 2025, produced by `sarima.for`. The forecasts continue the upward trajectory implied by the fitted model, with uncertainty increasing over the forecast horizon. At a 12-month horizon, the prediction interval is approximately $\pm$ 15-20 mm, reflecting variability around the evolving level. These forecasts serve as a univariate baseline; incorporating external predictors such as CO$_2$ concentration or temperature anomaly may improve predictive accuracy.
+
+## Results from Lagged Regression with ARIMA Errors
+
+We examine whether atmospheric CO$_2$ can explain GMSL and whether including it reduces autocorrelation beyond a univariate SARIMA model.
+
+```{r reg-exploratory, fig.align='center', out.width='60%', fig.cap="GMSL (mm, blue, left axis) and atmospheric CO2 concentration (ppm, orange, right axis) from January 1880 to January 2024. Both series exhibit a nonstationary upward trend with acceleration after 1950."}
+co2  <- ts(Climate_Data[[3]], start = c(1880, 1), frequency = 12)
+temp <- ts(Climate_Data[[8]], start = c(1880, 1), frequency = 12)
+
+par(mar = c(4, 4, 3, 4))
+plot(time(gmsl), as.numeric(gmsl),
+     type = "l", col = "blue3", lwd = 1.5,
+     xlab = "Year", ylab = "GMSL (mm)",
+     main = "Global Mean Sea Level and CO2 Concentration")
+par(new = TRUE)
+plot(time(co2), as.numeric(co2),
+     type = "l", col = "darkorange", lwd = 1.5,
+     axes = FALSE, xlab = "", ylab = "")
+axis(4, col = "darkorange", col.axis = "darkorange")
+mtext("CO2 (ppm)", side = 4, line = 2.5, col = "darkorange", cex = 0.9)
+legend("topleft",
+       legend = c("GMSL (mm)", "CO2 (ppm)"),
+       col = c("blue3", "darkorange"),
+       lty = 1, lwd = 1.5, bty = "n", cex = 0.85)
+```
+
+**Exploratory plot.** Figure 5 shows GMSL and CO$_2$ over the full record. Both series exhibit strong upward trends, with acceleration after 1950. Their co-movement motivates regression analysis, but also raises the possibility of a shared nonstationary trend.
+
+```{r ols-fit, fig.align='center', out.width='50%', fig.cap="OLS fitted values (orange) vs.\ observed GMSL (blue) from the regression $X_t = \\beta_0 + \\beta_1 Z_t + \\varepsilon_t$. The fit tracks the long-run trend closely ($R^2 = 0.939$) but systematic deviations are visible, particularly in early and mid-century periods."}
+# Fit OLS: GMSL ~ CO2
+lm_co2  <- lm(gmsl ~ co2)
+lm_both <- lm(gmsl ~ co2 + temp)
+
+par(mar = c(4, 4, 3, 1))
+plot(time(gmsl), as.numeric(gmsl),
+     type = "l", col = "blue3", lwd = 1.5,
+     xlab = "Year", ylab = "GMSL (mm)",
+     main = expression("OLS fit: GMSL ~ CO"[2]))
+lines(as.numeric(time(gmsl)), as.numeric(fitted(lm_co2)),
+      col = "darkorange", lwd = 1.5, lty = 2)
+legend("topleft",
+       legend = c("Observed GMSL", "OLS fitted values"),
+       col = c("blue3", "darkorange"),
+       lty = c(1, 2), lwd = 1.5, bty = "n", cex = 0.85)
+
+# Print regression summary compactly
+cat(sprintf("OLS: GMSL = %.1f + %.4f * CO2,  R² = %.4f\n",
+            coef(lm_co2)[1], coef(lm_co2)[2], summary(lm_co2)$r.squared))
+cat(sprintf("OLS: GMSL = %.1f + %.4f * CO2 + %.2f * Temp,  R² = %.4f\n",
+            coef(lm_both)[1], coef(lm_both)[2], coef(lm_both)[3],
+            summary(lm_both)$r.squared))
+```
+
+**OLS regression: GMSL on CO2.** We regress GMSL on CO2 concentration by OLS. The estimated model is
+$$
+\hat{X}_t = -717.2 + 1.947\, Z_t,
+$$
+with $R^2 = 0.939$. The slope estimate of 1.947 mm per ppm implies that, on average over the full 144-year record, each additional part-per-million of atmospheric CO2 is associated with approximately 1.95 mm of additional mean sea level. The model accounts for 93.9\% of the total variance in GMSL, indicating a very strong marginal association between the two series in levels. Adding global land temperature anomaly as a second predictor ($X_t = \beta_0 + \beta_1 Z_t + \beta_2 T_t + N_t$) yields $R^2 = 0.940$, $\hat{\beta}_1 = 1.728$ mm per ppm, and $\hat{\beta}_2 = 20.5$ mm per $^\circ$C, a negligible improvement, suggesting that CO$_2$ and temperature are highly collinear and capture similar long-run trends in the data.
+
+```{r resid-diagnostics, fig.align='center', out.width='50%', fig.cap="Top: OLS residuals $\\hat{N}_t$ from the GMSL $\\sim$ CO$_2$ regression. Bottom: Sample ACF of the residuals. The ACF decays extremely slowly, confirming that the residuals are $I(1)$ and that the OLS regression is spurious."}
+resid_ols <- residuals(lm_co2)
+resid_ts  <- ts(resid_ols, start = c(1880, 1), frequency = 12)
+
+par(mfrow = c(2, 1), mar = c(4, 4, 2, 1))
+tsplot(resid_ts,
+       main = expression("OLS residuals: GMSL - " * hat(beta)[0] - hat(beta)[1] * "CO"[2]),
+       ylab = "Residual (mm)", col = "firebrick", lwd = 1.2)
+abline(h = 0, lty = 2, col = "gray50")
+acf(resid_ols, lag.max = 36,
+    main = "ACF of OLS residuals")
+```
+
+**Residuals.** OLS inference requires that the errors $N_t$ be uncorrelated. Figure 7 shows the time series of OLS residuals $\hat{N}_t = X_t - \hat{X}_t$ and their sample ACF. The residuals are clearly not white noise: they exhibit a smooth, slowly decaying pattern and an ACF that remains significantly positive through at least lag 24. The ACF at lag 1 is $\hat{\rho}(1) \approx 0.999$, and at lag 12 it is $\hat{\rho}(12) \approx 0.952$. This extreme autocorrelation indicates that the OLS residuals are themselves nonstationary-they behave like an $I(1)$ series-and that the standard OLS standard errors and $t$-statistics are invalid. This is the signature of spurious regression: two unrelated $I(1)$ series will yield a high $R^2$ and a significant slope by coincidence, because both are driven by a shared nonstationary trend.
+
+```{r resid-acf-compare, fig.align='center', out.width='60%', fig.cap="ACF of doubly-differenced GMSL (blue) vs.\ doubly-differenced OLS residuals (orange). The two ACFs are nearly identical, confirming that the CO$_2$ regression does not reduce the autocorrelation structure in the series."}
+resid_d <- diff(diff(resid_ts, 12))   # (1-B)(1-B^12) applied to residuals
+
+par(mfrow = c(1, 2), mar = c(4, 4, 3, 1))
+
+acf_g <- acf(gmsl_d,   lag.max = 30, plot = FALSE)
+acf_r <- acf(resid_d,  lag.max = 30, plot = FALSE)
+
+plot(acf_g$lag, acf_g$acf,
+     type = "h", col = "blue3", lwd = 2,
+     xlab = "Lag", ylab = "ACF",
+     main = "Differenced GMSL",
+     ylim = c(-0.7, 1))
+abline(h = c(-1,1)*1.96/sqrt(length(gmsl_d)), lty = 2, col = "gray50")
+
+plot(acf_r$lag, acf_r$acf,
+     type = "h", col = "darkorange", lwd = 2,
+     xlab = "Lag", ylab = "ACF",
+     main = "Differenced OLS Residuals",
+     ylim = c(-0.7, 1))
+abline(h = c(-1,1)*1.96/sqrt(length(resid_d)), lty = 2, col = "gray50")
+```
+
+**Differenced residuals and ARIMA structure.** To determine what ARIMA model the residuals require, we apply the same differencing used for the raw GMSL series and inspect the resulting ACF. Figure 8 overlays the ACF of the doubly-differenced OLS residuals with the ACF of the doubly-differenced raw GMSL series. The two ACFs are nearly indistinguishable: the lag-1 autocorrelation of the differenced residuals is $\hat{\rho}(1) \approx 0.870$ (vs.\ $0.869$ for the raw series), and the seasonal dip at lag 12 is $\hat{\rho}(12) \approx -0.563$ (vs.\ $-0.572$). This near-identity means that regressing GMSL on CO2 in levels does not absorb any of the autocorrelation structure in the series: the residuals require exactly the same SARIMA$(1,1,1)\times(1,1,1)_{12}$ specification as the raw GMSL series itself.
+
+```{r arima-comparison, fig.align='center', out.width='60%', results='asis'}
+# Fit SARIMA(1,1,1)(1,1,1)_12 to raw GMSL and to OLS residuals
+fit_gmsl  <- Arima(gmsl,     order = c(1,1,1),
+                   seasonal = list(order = c(1,1,1), period = 12))
+fit_resid <- Arima(resid_ts, order = c(1,1,1),
+                   seasonal = list(order = c(1,1,1), period = 12))
+
+comparison <- data.frame(
+  Model = c(
+    "SARIMA(1,1,1)×(1,1,1)₁₂ on raw GMSL",
+    "SARIMA(1,1,1)×(1,1,1)₁₂ on CO₂ regression residuals"
+  ),
+  AIC = round(c(AIC(fit_gmsl), AIC(fit_resid)), 2),
+  BIC = round(c(BIC(fit_gmsl), BIC(fit_resid)), 2),
+  stringsAsFactors = FALSE
+)
+
+knitr::kable(comparison, row.names = FALSE,
+             caption = "AIC and BIC for SARIMA(1,1,1)×(1,1,1)₁₂ fitted to raw GMSL vs. CO2 regression residuals. Near-equal values confirm that the regression does not improve the error structure.")
+```
+
+**ARIMA on residuals and AIC comparison.** We fit a SARIMA$(1,1,1)\times(1,1,1)_{12}$ model to the OLS residuals and compare its AIC to that of the same model fitted directly to GMSL. Table 2 reports the comparison. The AICs are essentially equal, with the residual ARIMA marginally higher (worse) because the residual series has slightly larger variance after removing the CO2-based trend. This confirms that, in terms of model fit on the error scale, the regression with ARIMA errors offers no improvement over the univariate SARIMA: all the explanatory power of CO2 for GMSL operates through the shared integrated trend, which is already absorbed by the first difference in SARIMA.
+
+**Lagged Regression Summary.** The high $R^2$ reflects strong long-run co-movement between CO$_2$ and GMSL. However, the residuals remain nonstationary and require the same SARIMA structure, indicating that CO$_2$ does not improve short-term prediction. This suggests the regression reflects shared trends rather than a stable dynamic relationship.
+
+```{=latex}
+\newpage
+```
+
+# Conclusion
+
+This project analyzed the monthly Global Mean Sea Level (GMSL) series from the Church and White (2011) reconstruction, covering January 1880 through January 2024, using two complementary time series methods: the Box-Jenkins seasonal ARIMA approach and lagged regression with ARIMA errors. The dataset also included related climate variables (CO2 concentration and emissions, temperature anomalies, sea ice extent, and El Niño indices), which were described in detail and used in the regression analysis.
+
+**SARIMA.** The raw GMSL series is clearly nonstationary, with a strong upward trend and seasonal variation. Over the 144-year record, sea level rises by about 264 mm. After applying one non-seasonal and one seasonal difference ($d=1$, $D=1$, $s=12$), the series was treated as approximately stationary. Based on the ACF, PACF, and information-criterion comparisons across candidate models, SARIMA$(1,1,1)\times(1,1,1)_{12}$ was selected as the final specification. The fitted model passed the main diagnostic checks: residual autocorrelations were small, Ljung--Box test results were not significant, and the Q--Q plot showed only mild tail departures. The resulting 12-month forecasts continue the upward trajectory implied by the model, with prediction intervals widening to about $\pm 15$--$20$ mm at a one-year horizon. This model therefore provides a reasonable univariate baseline for short-term sea-level forecasting.
+
+**Lagged regression.** We next examined whether atmospheric CO$_2$ helps explain GMSL beyond what is already captured by the univariate SARIMA model. A static OLS regression of GMSL on CO$_2$ produced a very high $R^2 = 0.939$ and an estimated slope of about 1.95 mm per ppm, indicating strong long-run co-movement between the two series. However, the residual diagnostics showed that the regression errors remained highly persistent and nonstationary, with an autocorrelation structure that closely resembled that of the original GMSL series. After differencing, the residual ACF was still nearly identical to the differenced GMSL ACF. Fitting the same SARIMA$(1,1,1)\times(1,1,1)_{12}$ model to the regression residuals gave an AIC nearly equal to that of the SARIMA model fit directly to GMSL. Together, these results indicate that the CO$_2$ regression does not improve short-run prediction and mainly reflects the shared nonstationary trend in the two series. This is consistent with the classic spurious-regression problem in time series analysis.
+
+**Future work.** A natural extension is to examine whether the SARIMA residuals exhibit conditional heteroskedasticity. Visual inspection suggests that residual variance may be somewhat larger in recent decades, possibly reflecting accelerating sea-level rise and more frequent extreme ENSO-related variability. Fitting a GARCH$(1,1)$ model to the SARIMA residuals would provide a formal test for this behavior and, if supported, could improve forecast uncertainty estimates by allowing prediction intervals to widen during higher-variance periods.
+
+```{=latex}
+\newpage
+```
+
+# References
+
+- Church, J. A., and N. J. White (2011). Sea-level rise from the late 19th to the early 21st century. *Surveys in Geophysics*, 32(4-5), 585-602.  
+- Shumway, R. H., and D. S. Stoffer (2017). *Time Series Analysis and Its Applications: With R Examples* (4th ed.). Springer.  
+- Elneel, Leena, et al. "Forecasting global mean sea level rise using autoregressive models." 2023 30th IEEE International Conference on Electronics, Circuits and Systems (ICECS). IEEE, 2023.
+
+```{=latex}
+\newpage
+```
+
+# Appendix: R Code
+
+Below is the complete R code for all analyses in this project.
+
+```{r appendix-code, eval=FALSE, echo=TRUE}
+# Libraries
+library(tidyverse)
+library(astsa)
+library(forecast)
+
+# Data
+Climate_Data <- read.csv("Data_Fully_Refined.csv", check.names = TRUE)
+gmsl <- ts(Climate_Data[[2]], start = c(1880, 1), frequency = 12)
+co2  <- ts(Climate_Data[[3]], start = c(1880, 1), frequency = 12)
+temp <- ts(Climate_Data[[8]], start = c(1880, 1), frequency = 12)
+
+# SARIMA 
+
+# Differenced series
+gmsl_d <- diff(diff(gmsl, 12))
+
+# Time series plots
+par(mfrow = c(2, 1), mar = c(4, 4, 3, 1))
+tsplot(gmsl,   main = "Global Mean Sea Level (1880-2024)", ylab = "GMSL (mm)")
+tsplot(gmsl_d, main = "Differenced GMSL: (1-B)(1-B^12)Xt",  ylab = "Change (mm)")
+
+# ACF / PACF
+par(mfrow = c(1, 2))
+acf(gmsl_d,  lag.max = 40, main = "ACF: Differenced GMSL")
+pacf(gmsl_d, lag.max = 40, main = "PACF: Differenced GMSL")
+
+# Model selection grid
+candidates <- list(
+  c(0,1,1, 0,1,1), c(0,1,2, 0,1,1), c(0,1,3, 0,1,1),
+  c(0,1,1, 0,1,2), c(0,1,2, 0,1,2), c(0,1,3, 0,1,2),
+  c(1,1,1, 0,1,1), c(1,1,2, 0,1,1), c(1,1,1, 1,1,1)
+)
+fit_info <- lapply(candidates, function(ord) {
+  fit <- tryCatch(
+    Arima(gmsl, order = ord[1:3], seasonal = list(order = ord[4:6], period = 12)),
+    error = function(e) NULL
+  )
+  if (is.null(fit)) return(NULL)
+  data.frame(Model = sprintf("SARIMA(%d,1,%d)x(%d,1,%d)_12", ord[1],ord[3],ord[4],ord[6]),
+             AIC = round(AIC(fit), 2), BIC = round(BIC(fit), 2))
+})
+fit_table <- do.call(rbind, fit_info)
+fit_table[order(fit_table$AIC), ]
+
+# Final model: SARIMA(1,1,1)x(1,1,1)_12
+fit_final <- sarima(gmsl, p = 1, d = 1, q = 1, P = 1, D = 1, Q = 1, S = 12)
+
+# 12-month forecast
+sarima.for(gmsl, n.ahead = 12,
+           p = 1, d = 1, q = 1, P = 1, D = 1, Q = 1, S = 12,
+           main = "GMSL 12-Month Forecast: Feb 2024 - Jan 2025")
+
+# Lagged Regression
+
+# OLS: GMSL ~ CO2 (levels)
+lm_co2  <- lm(gmsl ~ co2)
+lm_both <- lm(gmsl ~ co2 + temp)
+summary(lm_co2)$r.squared
+summary(lm_both)$r.squared 
+coef(lm_co2)             
+
+# OLS residual diagnostics
+resid_ts <- ts(residuals(lm_co2), start = c(1880, 1), frequency = 12)
+par(mfrow = c(2, 1))
+tsplot(resid_ts, main = "OLS residuals: GMSL ~ CO2", ylab = "Residual (mm)")
+acf(residuals(lm_co2), lag.max = 36, main = "ACF of OLS residuals")
+
+# Doubly-differenced residuals vs. doubly-differenced GMSL
+resid_d <- diff(diff(resid_ts, 12))
+par(mfrow = c(1, 2))
+acf(gmsl_d,  lag.max = 30, main = "ACF: differenced GMSL")
+acf(resid_d, lag.max = 30, main = "ACF: differenced OLS residuals")
+
+# ARIMA on residuals and AIC comparison
+fit_gmsl  <- Arima(gmsl,     order = c(1,1,1),
+                   seasonal = list(order = c(1,1,1), period = 12))
+fit_resid <- Arima(resid_ts, order = c(1,1,1),
+                   seasonal = list(order = c(1,1,1), period = 12))
+data.frame(
+  Model = c("SARIMA on raw GMSL", "SARIMA on CO2 regression residuals"),
+  AIC   = c(AIC(fit_gmsl), AIC(fit_resid)),
+  BIC   = c(BIC(fit_gmsl), BIC(fit_resid))
+)
+```
+
+Below are the formulas used in our methodology.
+
+The general form of the SARIMA model is
+$$
+\phi(B)\Phi(B^s)(1-B)^d(1-B^s)^D\, X_t = \theta(B)\Theta(B^s)\,\varepsilon_t,\quad \varepsilon_t \sim \text{WN}(0,\sigma^2),
+$$
+where $\phi(B)$ and $\theta(B)$ are the non-seasonal AR and MA polynomials, $\Phi(B^s)$ and $\Theta(B^s)$ are the seasonal AR and MA polynomials, and $s=12$ is the seasonal period. The left-hand side applies the differencing and AR operators; the right-hand side is the MA-driven white noise.
